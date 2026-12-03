@@ -14,6 +14,7 @@ Usage:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -58,6 +59,13 @@ _far = []
 for _step in range(9, 25):
     _far.extend((-5 * _step, 5 * _step))
 OFFSETS_MIN = tuple(_near + _far)
+# A screenshot for a time SDO has not published yet returns the latest
+# image again. Anything farther than this from the hour is that repeat.
+MAX_LAG = timedelta(minutes=40)
+# Recent hours are fetched again until the file records which observation
+# it is. Otherwise an image saved before the data arrived stays cached
+# under the later hour's name.
+FRESH_HOURS = timedelta(hours=48)
 
 
 def which_ffmpeg() -> str:
@@ -271,6 +279,101 @@ def slid_sideways(path: Path, anchor: tuple[int, int, int] | None) -> bool:
     return rigid_slide(path, anchor) > 0.006 * got[2]
 
 
+def lookup_image(when: datetime) -> tuple[str, datetime | None, str]:
+    """Nearest AIA 171 to `when`.
+
+    "ok" means that image belongs to this hour. "far" means the nearest
+    image is an earlier or later hour. "error" means the lookup failed.
+    """
+    date = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    url = (
+        "https://api.helioviewer.org/v2/getClosestImage/"
+        f"?date={date}&sourceId={AIA171}"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "supersun-app-movie"})
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                data = json.loads(res.read().decode())
+            raw = str(data.get("date") or "").strip()
+            iid = str(data.get("id") or "").strip()
+            if not raw or not iid:
+                return "error", None, ""
+            obs = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            if abs(obs - when) > MAX_LAG:
+                return "far", obs, iid
+            return "ok", obs, iid
+        except Exception as exc:
+            last_exc = exc
+            print(f"  retry closest image {date} ({attempt + 1})", flush=True)
+    print(f"  closest-image fail {date}: {last_exc}", flush=True)
+    return "error", None, ""
+
+
+def remember_id(dest: Path, iid: str) -> None:
+    if iid:
+        dest.with_suffix(".id").write_text(iid + "\n")
+
+
+def reuse_cache(
+    dest: Path,
+    slot: datetime,
+    iid: str,
+    anchor: tuple[int, int, int] | None,
+) -> bool:
+    """True when the cached file is this hour's observation."""
+    if not (
+        dest.exists()
+        and dest.stat().st_size > 40_000
+        and is_good_frame(dest)
+        and not slid_sideways(dest, anchor)
+    ):
+        return False
+    side = dest.with_suffix(".id")
+    saved = side.read_text().strip() if side.exists() else ""
+    if iid and saved == iid:
+        return True
+    if saved and iid and saved != iid:
+        print(
+            f"  cached file is an older observation — re-fetch "
+            f"{slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+            flush=True,
+        )
+        dest.unlink()
+        return False
+    if iid and datetime.now(timezone.utc) - slot > FRESH_HOURS:
+        remember_id(dest, iid)
+        return True
+    print(
+        f"  re-fetch recent hour {slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        flush=True,
+    )
+    dest.unlink()
+    return False
+
+
+def trim_to_available_end() -> None:
+    """Pull the window end back to the last hour with its own image."""
+    global T1
+    while T1 > T0:
+        status, obs, _iid = lookup_image(T1)
+        label = T1.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if status == "error":
+            print(f"could not check {label} — keep window end", flush=True)
+            return
+        if status == "ok":
+            when = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else label
+            print(f"window end {label} (image {when})", flush=True)
+            return
+        nearest = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else "none"
+        print(f"drop {label} — nearest AIA 171 is {nearest}", flush=True)
+        T1 -= STEP
+    raise SystemExit("no AIA 171 images in the window")
+
+
 def download_at(when: datetime, dest: Path) -> bool:
     date = when.strftime("%Y-%m-%dT%H:%M:%SZ")
     url = (
@@ -313,38 +416,66 @@ def fetch_slot(
     slot: datetime,
     dest: Path,
     anchor: tuple[int, int, int] | None = None,
+    seen: set[str] | None = None,
 ) -> datetime | None:
     """Fetch slot time or a nearby good substitute. Returns actual time used."""
-    if (
-        dest.exists()
-        and dest.stat().st_size > 40_000
-        and is_good_frame(dest)
-        and not slid_sideways(dest, anchor)
-    ):
-        return slot
-    if dest.exists():
-        print(f"  cached frame failed quality — re-fetch {slot.isoformat()}", flush=True)
-        dest.unlink()
+    seen = seen if seen is not None else set()
+    status, obs, iid = lookup_image(slot)
+    label = slot.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if status == "far":
+        nearest = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else "none"
+        print(f"  no image near {label} (nearest {nearest})", flush=True)
+        return None
+    if status == "ok" and iid in seen:
+        print(f"  {label} repeats observation {iid}", flush=True)
+        return None
 
-    # Reuse 2h-cache plate when this hour was already baked.
+    if status == "error":
+        if (
+            dest.exists()
+            and dest.stat().st_size > 40_000
+            and is_good_frame(dest)
+            and not slid_sideways(dest, anchor)
+        ):
+            return slot
+        if dest.exists():
+            print(f"  cached frame failed quality — re-fetch {slot.isoformat()}", flush=True)
+            dest.unlink()
+    elif reuse_cache(dest, slot, iid, anchor):
+        seen.add(iid)
+        return slot
+
     legacy = CACHE_LEGACY / dest.name
     if (
-        legacy.exists()
+        status == "ok"
+        and not dest.exists()
+        and datetime.now(timezone.utc) - slot > FRESH_HOURS
+        and legacy.exists()
         and legacy.stat().st_size > 40_000
         and is_good_frame(legacy)
         and not slid_sideways(legacy, anchor)
     ):
         CACHE.mkdir(parents=True, exist_ok=True)
         shutil.copy2(legacy, dest)
+        remember_id(dest, iid)
+        seen.add(iid)
         print(f"  reuse 2h cache {dest.name}", flush=True)
         return slot
 
     closest_path = dest.with_name(f"{dest.stem}.closest.jpg")
     closest_when: datetime | None = None
+    closest_id = ""
     closest_slide = 0.0
     try:
         for mins in OFFSETS_MIN:
             when = slot + timedelta(minutes=mins)
+            im_id = ""
+            if status != "error":
+                st, ob, im_id = lookup_image(when)
+                if st != "ok" or ob is None or abs(ob - slot) > MAX_LAG or im_id in seen:
+                    continue
+            elif mins != 0:
+                continue
             print(
                 f"  try {when.strftime('%Y-%m-%dT%H:%M:%SZ')}"
                 + (f" (slot{mins:+d}m)" if mins else ""),
@@ -356,6 +487,9 @@ def fetch_slot(
             edges = limb_edges(dest)
             limit = 0.006 * edges[2] if edges else 0.0
             if slide <= limit:
+                if im_id:
+                    remember_id(dest, im_id)
+                    seen.add(im_id)
                 return when
             print(
                 f"  reject shift {when.strftime('%Y-%m-%dT%H:%M:%SZ')}",
@@ -364,10 +498,14 @@ def fetch_slot(
             if closest_when is None or slide < closest_slide:
                 closest_slide = slide
                 closest_when = when
+                closest_id = im_id
                 shutil.copy2(dest, closest_path)
             dest.unlink(missing_ok=True)
         if closest_when is not None and closest_path.exists():
             os.replace(closest_path, dest)
+            if closest_id:
+                remember_id(dest, closest_id)
+                seen.add(closest_id)
             print(
                 f"  keep closest {closest_when.strftime('%Y-%m-%dT%H:%M:%SZ')}",
                 flush=True,
@@ -386,14 +524,22 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
     paths: list[Path] = []
     log: list[dict] = []
     anchor: tuple[int, int, int] | None = None
+    seen: set[str] = set()
+    last_hash = ""
     for i, slot in enumerate(times):
         dest = CACHE / f"{slot.strftime('%Y%m%dT%H%M%S')}.jpg"
         print(f"[{i + 1}/{len(times)}] slot {slot.strftime('%Y-%m-%dT%H:%M:%SZ')}", flush=True)
-        used = fetch_slot(slot, dest, anchor)
+        used = fetch_slot(slot, dest, anchor, seen)
         if used is None:
             print(f"  SKIP — no good frame near slot", flush=True)
             log.append({"slot": slot.isoformat(), "status": "skip"})
             continue
+        digest = hashlib.md5(dest.read_bytes()).hexdigest()
+        if digest == last_hash:
+            print("  identical file to previous hour — skip", flush=True)
+            log.append({"slot": slot.isoformat(), "status": "skip"})
+            continue
+        last_hash = digest
         edges = limb_edges(dest)
         if edges is not None:
             anchor = edges
@@ -405,6 +551,18 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
                 "status": "ok" if used == slot else "substitute",
             }
         )
+    kept = [entry for entry in log if entry.get("status") != "skip"]
+    if kept:
+        global T1
+        last_slot = datetime.fromisoformat(kept[-1]["slot"])
+        if last_slot.tzinfo is None:
+            last_slot = last_slot.replace(tzinfo=timezone.utc)
+        if last_slot < T1:
+            print(
+                f"shorten end to {last_slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                flush=True,
+            )
+            T1 = last_slot
     return paths, log
 
 
@@ -514,6 +672,7 @@ def encode(paths: list[Path], fetch_log: list[dict] | None = None, *, no_mp4: bo
 def main() -> None:
     global T0, T1
     T0, T1 = resolve_window(sys.argv)
+    trim_to_available_end()
     print(
         f"window {T0.strftime('%Y-%m-%dT%H:%M:%SZ')} → "
         f"{T1.strftime('%Y-%m-%dT%H:%M:%SZ')} "
