@@ -1,18 +1,18 @@
 {
   "kind": "carrington-171-loop",
   "source": "AIA 171 via Helioviewer",
-  "start": "2026-11-06T15:00:00Z",
-  "end": "2026-12-02T18:00:00Z",
+  "start": "2026-11-07T21:00:00Z",
+  "end": "2026-12-04T18:00:00Z",
   "stepHours": 1,
-  "frames": 628,
-  "skipped": 0,
+  "frames": 605,
+  "skipped": 41,
   "substituted": 0,
   "durationSec": 12.0,
-  "fps": 52.3333,
+  "fps": 50.4167,
   "size": 2048,
   "imageScale": 1.2,
   "file": "carrington-171.mp4",
   "poster": "carrington-171-poster.jpg",
-  "scrubFrames": 628,
-  "built": "2026-12-03T19:07:55Z"
+  "scrubFrames": 605,
+  "built": "2026-12-04T22:24:38Z"
 }
