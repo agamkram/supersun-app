@@ -1,8 +1,8 @@
 {
   "kind": "carrington-171-loop",
   "source": "AIA 171 via Helioviewer",
-  "start": "2026-11-09T21:00:00Z",
-  "end": "2026-12-06T21:00:00Z",
+  "start": "2026-11-11T02:00:00Z",
+  "end": "2026-12-08T02:00:00Z",
   "stepHours": 1,
   "frames": 629,
   "skipped": 20,
@@ -14,5 +14,5 @@
   "file": "carrington-171.mp4",
   "poster": "carrington-171-poster.jpg",
   "scrubFrames": 629,
-  "built": "2026-12-06T22:22:28Z"
+  "built": "2026-12-08T04:05:21Z"
 }
