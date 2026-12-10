@@ -22,6 +22,11 @@ on:
   schedule:
     - cron: "47 9 * * *"
       timezone: "America/New_York"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build-171-movie.py"
+      - ".github/workflows/sun-bake.yml"
   workflow_dispatch:
     inputs:
       dry_run:
