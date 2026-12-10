@@ -324,7 +324,12 @@ def reuse_cache(
     iid: str,
     anchor: tuple[int, int, int] | None,
 ) -> bool:
-    """True when the cached file is this hour's observation."""
+    """True when the cached file is this hour's observation.
+
+    An unlabeled JPEG is not trusted. Hours after the archive ran out used
+    to save the latest image under later names; stamping a new id on those
+    files would keep the repeat.
+    """
     if not (
         dest.exists()
         and dest.stat().st_size > 40_000
@@ -344,11 +349,8 @@ def reuse_cache(
         )
         dest.unlink()
         return False
-    if iid and datetime.now(timezone.utc) - slot > FRESH_HOURS:
-        remember_id(dest, iid)
-        return True
     print(
-        f"  re-fetch recent hour {slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        f"  unlabeled cache — re-fetch {slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         flush=True,
     )
     dest.unlink()
@@ -521,7 +523,7 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
     times = frame_times()
     if limit is not None:
         times = times[:limit]
-    paths: list[Path] = []
+    unique: dict[datetime, tuple[Path, datetime, str]] = {}
     log: list[dict] = []
     anchor: tuple[int, int, int] | None = None
     seen: set[str] = set()
@@ -531,39 +533,77 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
         print(f"[{i + 1}/{len(times)}] slot {slot.strftime('%Y-%m-%dT%H:%M:%SZ')}", flush=True)
         used = fetch_slot(slot, dest, anchor, seen)
         if used is None:
-            print(f"  SKIP — no good frame near slot", flush=True)
+            print("  SKIP — no unique image near slot", flush=True)
             log.append({"slot": slot.isoformat(), "status": "skip"})
             continue
         digest = hashlib.md5(dest.read_bytes()).hexdigest()
         if digest == last_hash:
-            print("  identical file to previous hour — skip", flush=True)
+            print("  identical file to previous unique hour — skip", flush=True)
             log.append({"slot": slot.isoformat(), "status": "skip"})
             continue
         last_hash = digest
         edges = limb_edges(dest)
         if edges is not None:
             anchor = edges
-        paths.append(dest)
+        status = "ok" if used == slot else "substitute"
+        unique[slot] = (dest, used, status)
         log.append(
             {
                 "slot": slot.isoformat(),
                 "used": used.isoformat(),
-                "status": "ok" if used == slot else "substitute",
+                "status": status,
             }
         )
-    kept = [entry for entry in log if entry.get("status") != "skip"]
-    if kept:
-        global T1
-        last_slot = datetime.fromisoformat(kept[-1]["slot"])
-        if last_slot.tzinfo is None:
-            last_slot = last_slot.replace(tzinfo=timezone.utc)
-        if last_slot < T1:
-            print(
-                f"shorten end to {last_slot.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-                flush=True,
+    if not unique:
+        return [], log
+
+    last_unique = max(unique)
+    global T1
+    if last_unique < T1:
+        print(
+            f"shorten end to {last_unique.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+            flush=True,
+        )
+        T1 = last_unique
+
+    # Dense 1h index through the last unique plate. A hole in the archive
+    # holds the nearest unique image (short freeze). Dropping the slot is a
+    # multi-hour pop — that was the jump around 2–3 Dec 2026.
+    first_path = unique[min(unique)][0]
+    last_path: Path | None = None
+    paths: list[Path] = []
+    dense: list[dict] = []
+    for slot in times:
+        if slot > T1:
+            dense.append({"slot": slot.isoformat(), "status": "skip"})
+            continue
+        got = unique.get(slot)
+        if got is not None:
+            dest, used, status = got
+            last_path = dest
+            paths.append(dest)
+            dense.append(
+                {
+                    "slot": slot.isoformat(),
+                    "used": used.isoformat(),
+                    "status": status,
+                }
             )
-            T1 = last_slot
-    return paths, log
+            continue
+        hold = last_path or first_path
+        paths.append(hold)
+        print(
+            f"  HOLD {slot.strftime('%Y-%m-%dT%H:%M:%SZ')} with {hold.name}",
+            flush=True,
+        )
+        dense.append(
+            {
+                "slot": slot.isoformat(),
+                "status": "hold",
+                "from": hold.name,
+            }
+        )
+    return paths, dense
 
 
 def encode(paths: list[Path], fetch_log: list[dict] | None = None, *, no_mp4: bool = False) -> None:
@@ -640,6 +680,7 @@ def encode(paths: list[Path], fetch_log: list[dict] | None = None, *, no_mp4: bo
         print("wrote", OUT_MP4, OUT_MP4.stat().st_size, flush=True)
 
     skipped = sum(1 for e in (fetch_log or []) if e.get("status") == "skip")
+    holds = sum(1 for e in (fetch_log or []) if e.get("status") == "hold")
     subs = sum(1 for e in (fetch_log or []) if e.get("status") == "substitute")
     meta = {
         "kind": "carrington-171-loop",
@@ -649,6 +690,7 @@ def encode(paths: list[Path], fetch_log: list[dict] | None = None, *, no_mp4: bo
         "stepHours": 1,
         "frames": len(paths),
         "skipped": skipped,
+        "held": holds,
         "substituted": subs,
         "durationSec": DURATION_SEC,
         "fps": round(fps, 4),
