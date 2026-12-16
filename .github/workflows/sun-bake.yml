@@ -87,6 +87,8 @@ jobs:
           Path("/tmp/sun-before-frames.txt").write_text(
               f"{meta.get('start','?')} → {meta.get('end','?')} ({meta.get('count','?')} frames)\n"
           )
+          movie = json.loads(Path("movie.json").read_text())
+          Path("/tmp/sun-before-held.txt").write_text(str(int(movie.get("held") or 0)))
           PY
 
       - name: Bake sliding Carrington frames
@@ -190,6 +192,22 @@ jobs:
         if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) }}
         run: |
           set -euo pipefail
+
+          # A worse hold count means fetch failed on hours that still have
+          # plates in catalog/cache. Keep the previous loop instead of
+          # publishing a multi-hour freeze (Dec 2–3 2026).
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          before = int(Path("/tmp/sun-before-held.txt").read_text().strip() or "0")
+          after = int(json.loads(Path("movie.json").read_text()).get("held") or 0)
+          if after > before:
+              raise SystemExit(
+                  f"Refusing to publish: held hours rose {before} → {after}. "
+                  "Yesterday's loop stays."
+              )
+          print(f"held hours {before} → {after} (ok)")
+          PY
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

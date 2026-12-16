@@ -386,6 +386,22 @@ def download_at(when: datetime, dest: Path) -> bool:
     return True
 
 
+def labeled_cache_ok(
+    dest: Path,
+    anchor: tuple[int, int, int] | None,
+) -> str:
+    """Return the stamped observation id when this slot's cache is usable."""
+    if not (
+        dest.exists()
+        and dest.stat().st_size > 40_000
+        and is_good_frame(dest)
+        and not slid_sideways(dest, anchor)
+    ):
+        return ""
+    side = dest.with_suffix(".id")
+    return side.read_text().strip() if side.exists() else ""
+
+
 def fetch_slot(
     slot: datetime,
     dest: Path,
@@ -396,15 +412,36 @@ def fetch_slot(
     seen = seen if seen is not None else set()
     status, obs, iid = lookup_image(slot)
     label = slot.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Keep a stamped plate even when today's catalog says the hour is empty.
+    # CI has no Mark-machine cache; a prior good download should still count.
+    cached_id = labeled_cache_ok(dest, anchor)
     if status == "far":
+        if cached_id and cached_id not in seen:
+            seen.add(cached_id)
+            nearest = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else "none"
+            print(
+                f"  catalog far (nearest {nearest}) — keep cache {dest.name}",
+                flush=True,
+            )
+            return slot
         nearest = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else "none"
         print(f"  no image near {label} (nearest {nearest})", flush=True)
         return None
     if status == "ok" and iid in seen:
+        if cached_id and cached_id not in seen:
+            seen.add(cached_id)
+            print(
+                f"  catalog repeats {iid} — keep distinct cache {dest.name}",
+                flush=True,
+            )
+            return slot
         print(f"  {label} repeats observation {iid}", flush=True)
         return None
 
     if status == "error":
+        if cached_id:
+            seen.add(cached_id)
+            return slot
         if (
             dest.exists()
             and dest.stat().st_size > 40_000
@@ -485,6 +522,11 @@ def fetch_slot(
                 flush=True,
             )
             return closest_when
+        # Last resort: a stamped plate we already trust for this hour.
+        if cached_id and cached_id not in seen and dest.exists():
+            seen.add(cached_id)
+            print(f"  download miss — keep cache {dest.name}", flush=True)
+            return slot
         return None
     finally:
         closest_path.unlink(missing_ok=True)
