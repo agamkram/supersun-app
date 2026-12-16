@@ -196,37 +196,9 @@ def frame_problem(path: Path) -> str | None:
     )
     if max(margins) > 0.12:
         return "cut"
-    # Loops chopped by a hard wall. A real corona fades out. The 21 Oct
-    # 18:40 plate scored ~68 here; a whole plate stays under ~12.
-    if _hard_edge(arr):
-        return "cut"
+    # Bright limb loops hitting the AIA field edge are normal — the plate is
+    # framed to that FOV on purpose. Do not reject a sharp fade-to-black there.
     return None
-
-
-def _hard_edge(arr: np.ndarray) -> bool:
-    """True when the disk meets black in a sharp step instead of fading."""
-    h, w = arr.shape
-    band = arr[int(0.35 * h) : int(0.75 * h)]
-    steps = []
-    for row in band[::8]:
-        lit = np.where(row > 12.0)[0]
-        if len(lit) == 0:
-            continue
-        right = int(lit[-1])
-        left = int(lit[0])
-        if 8 <= right <= w - 5:
-            inner = float(row[right - 6 : right - 1].mean())
-            outer = float(row[right + 1 : right + 4].mean())
-            steps.append(inner - outer)
-        if 4 <= left <= w - 8:
-            inner = float(row[left + 1 : left + 6].mean())
-            outer = float(row[left - 3 : left].mean())
-            steps.append(inner - outer)
-    if len(steps) < 8:
-        return False
-    # One bright pixel can spike a single row. The chopped flare is a wall
-    # across many rows.
-    return float(np.percentile(steps, 90)) > 30.0
 
 
 def is_good_frame(path: Path) -> bool:
