@@ -120,9 +120,9 @@ function createStarfield() {
 
 /** Full-disk AIA 171 loop — JPEG frames (snappy scrub) on the starfield. */
 const MOVIE = {
-  meta: "frames.json?v=249",
-  poster: "carrington-171-poster.jpg?v=249",
-  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=249`,
+  meta: "frames.json?v=250",
+  poster: "carrington-171-poster.jpg?v=250",
+  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=250`,
   /** World size of the square AIA plate; home fits this to the screen. */
   plane: 2.35,
   /** Plate brightness (toneMapped is off, so gain lives here). */
@@ -394,7 +394,7 @@ export function createSunGlobe(canvas, options = {}) {
   /** Warm plates around the scrub target so drag stays continuous. */
   const SCRUB_LOOKAHEAD = 24;
   /** Cap in-flight JPEG fetches — blasting 120 Image()s starves the playhead. */
-  const FRAME_LOAD_CONC = 6;
+  const FRAME_LOAD_CONC = 10;
   let frameLoadActive = 0;
   /** @type {number[]} */
   const frameLoadQueue = [];
@@ -704,13 +704,19 @@ export function createSunGlobe(canvas, options = {}) {
     return true;
   }
 
-  /** Closest decoded plate to `want` (bidirectional). -1 if none yet. */
-  function nearestReadyFrame(want) {
+  /**
+   * Closest decoded plate to `want` (bidirectional).
+   * Cap the search — a full-ring hunt while the bake is still loading leaps
+   * across days and reads as jitter (worse on iPhone where decode lags).
+   * -1 if nothing nearby is ready yet (keep the face already on screen).
+   */
+  function nearestReadyFrame(want, maxDist = 3) {
     const n = frameCount | 0;
     if (n < 1) return -1;
     const idx = ((Math.round(want) % n) + n) % n;
     if (frameReady(idx)) return idx;
-    for (let d = 1; d < n; d++) {
+    const limit = Math.min(Math.max(0, maxDist | 0), n - 1);
+    for (let d = 1; d <= limit; d++) {
       const a = (idx + d) % n;
       const b = (idx - d + n) % n;
       if (frameReady(a)) return a;
