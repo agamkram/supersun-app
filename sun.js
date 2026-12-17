@@ -7,7 +7,7 @@
 import * as THREE from "three";
 
 const RADIUS = 1;
-/** Plate width vs host width. 1 = L/R edges on the screen edges (width-only fit). */
+/** Frame width vs host width. 1 = L/R edges on the screen edges (width-only fit). */
 const HOME_FILL = 1.0;
 const MIN_DIST = 1.02;
 const MIN_POLAR = 0.15;
@@ -120,12 +120,12 @@ function createStarfield() {
 
 /** Full-disk AIA 171 loop — JPEG frames (snappy scrub) on the starfield. */
 const MOVIE = {
-  meta: "frames.json?v=249",
-  poster: "carrington-171-poster.jpg?v=249",
-  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=249`,
-  /** World size of the square AIA plate; home fits this to the screen. */
+  meta: "frames.json?v=250",
+  poster: "carrington-171-poster.jpg?v=250",
+  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=250`,
+  /** World size of the square AIA frame; home fits this to the screen. */
   plane: 2.35,
-  /** Plate brightness (toneMapped is off, so gain lives here). */
+  /** Frame brightness (toneMapped is off, so gain lives here). */
   gain: 1.55,
   durationSec: 12,
   /** Bake window — overwritten from frames.json start/end when meta loads. */
@@ -362,9 +362,9 @@ export function createSunGlobe(canvas, options = {}) {
   const loader = new THREE.TextureLoader();
   let mesh = null;
   let material = null;
-  let plateCanvas = null;
-  let plateCtx = null;
-  let plateTex = null;
+  let frameCanvas = null;
+  let frameCtx = null;
+  let frameTex = null;
   /** @type {(HTMLImageElement|null)[]} */
   let frameImgs = [];
   /** @type {(Promise<HTMLImageElement|null>|null)[]} in-flight loads — never restart. */
@@ -381,17 +381,17 @@ export function createSunGlobe(canvas, options = {}) {
   let orbiting = false;
   /** True after the playhead frame has painted. */
   let orbitFaceReady = false;
-  /** Integer plate while Orbit runs. Cuts are index steps, not phase rounding. */
+  /** Integer frame while Orbit runs. Cuts are index steps, not phase rounding. */
   let orbitFrame = 0;
-  /** Seconds accumulated toward the next plate. */
+  /** Seconds accumulated toward the next frame. */
   let orbitHold = 0;
-  /** Face clock runs only after the next plates are already decoded. */
+  /** Face clock runs only after the next frames are already decoded. */
   let orbitClock = false;
-  /** Plates that must be decoded before the first cut. */
+  /** Frames that must be decoded before the first cut. */
   const ORBIT_PREROLL = 24;
-  /** Keep this many plates ahead of the one on screen. */
+  /** Keep this many frames ahead of the one on screen. */
   const ORBIT_LOOKAHEAD = 120;
-  /** Warm plates around the scrub target so drag stays continuous. */
+  /** Warm frames around the scrub target so drag stays continuous. */
   const SCRUB_LOOKAHEAD = 24;
   /** Cap in-flight JPEG fetches — blasting 120 Image()s starves the playhead. */
   const FRAME_LOAD_CONC = 6;
@@ -410,7 +410,7 @@ export function createSunGlobe(canvas, options = {}) {
   const ORBIT_YAW_SEC = 100 / 0.75;
   /**
    * Face period during Orbit (seconds per full loop).
-   * 649 plates @ 30s ≈ 46ms/cut (stutters). 60s ≈ 92ms — same pace as the old 2h@30s bake.
+   * 649 frames @ 30s ≈ 46ms/cut (stutters). 60s ≈ 92ms — same pace as the old 2h@30s bake.
    */
   let orbitFaceSec = 60;
   let lastAnimMs = 0;
@@ -520,14 +520,14 @@ export function createSunGlobe(canvas, options = {}) {
     applyEphemeris();
   }
 
-  function bindPlateMap() {
-    if (!plateTex) return;
-    plateTex.needsUpdate = true;
+  function bindFrameMap() {
+    if (!frameTex) return;
+    frameTex.needsUpdate = true;
     if (!mesh || !material?.uniforms?.uMap) {
-      buildMovieMesh(plateTex);
+      buildMovieMesh(frameTex);
       return;
     }
-    material.uniforms.uMap.value = plateTex;
+    material.uniforms.uMap.value = frameTex;
   }
 
   const flameParams = { ...FLAME_DEFAULTS };
@@ -641,29 +641,29 @@ export function createSunGlobe(canvas, options = {}) {
     return THREE.MathUtils.clamp((t - MOVIE.t0) / span, 0, 1);
   }
 
-  function ensurePlate(size = 1024) {
-    if (plateCanvas && plateCanvas.width === size) return false;
-    plateCanvas = document.createElement("canvas");
-    plateCanvas.width = size;
-    plateCanvas.height = size;
-    plateCtx = plateCanvas.getContext("2d", { alpha: false });
-    plateCtx.fillStyle = "#000";
-    plateCtx.fillRect(0, 0, size, size);
-    if (plateTex) plateTex.dispose();
-    plateTex = new THREE.CanvasTexture(plateCanvas);
-    configureColor(plateTex, { video: true });
-    plateTex.colorSpace = THREE.NoColorSpace;
+  function ensureFrameTex(size = 1024) {
+    if (frameCanvas && frameCanvas.width === size) return false;
+    frameCanvas = document.createElement("canvas");
+    frameCanvas.width = size;
+    frameCanvas.height = size;
+    frameCtx = frameCanvas.getContext("2d", { alpha: false });
+    frameCtx.fillStyle = "#000";
+    frameCtx.fillRect(0, 0, size, size);
+    if (frameTex) frameTex.dispose();
+    frameTex = new THREE.CanvasTexture(frameCanvas);
+    configureColor(frameTex, { video: true });
+    frameTex.colorSpace = THREE.NoColorSpace;
     frameIndex = -1;
     return true;
   }
 
-  function paintImageToPlate(img) {
+  function paintImageToFrame(img) {
     // Fallback path (placeholder). Orbit/scrub bind the Image directly.
-    if (!plateCtx || !plateTex || !img?.naturalWidth) return false;
-    plateCtx.drawImage(img, 0, 0, plateCanvas.width, plateCanvas.height);
-    plateTex.image = plateCanvas;
-    plateTex.needsUpdate = true;
-    bindPlateMap();
+    if (!frameCtx || !frameTex || !img?.naturalWidth) return false;
+    frameCtx.drawImage(img, 0, 0, frameCanvas.width, frameCanvas.height);
+    frameTex.image = frameCanvas;
+    frameTex.needsUpdate = true;
+    bindFrameMap();
     return true;
   }
 
@@ -688,29 +688,34 @@ export function createSunGlobe(canvas, options = {}) {
   }
 
   function paintFrameIndex(i, force = false) {
-    if (!plateTex) return false;
+    if (!frameTex) return false;
     const n = Math.max(frameCount, 1);
     const idx = ((Math.round(i) % n) + n) % n;
     if (!frameReady(idx)) return false;
     if (!force && idx === frameIndex) return true;
     const img = frameImgs[idx];
     // Bind the decoded JPEG directly — skip canvas blit + second upload.
-    plateTex.image = img;
-    plateTex.colorSpace = THREE.NoColorSpace;
-    plateTex.needsUpdate = true;
-    bindPlateMap();
+    frameTex.image = img;
+    frameTex.colorSpace = THREE.NoColorSpace;
+    frameTex.needsUpdate = true;
+    bindFrameMap();
     frameIndex = idx;
     requestDraw();
     return true;
   }
 
-  /** Closest decoded plate to `want` (bidirectional). -1 if none yet. */
+  /**
+   * Closest decoded frame to `want` (bidirectional), only a step or two away.
+   * A full-loop search leaps across days when the exact frame is not ready
+   * (still loading, or iPhone dropped the bitmap). -1 keeps the current face.
+   */
   function nearestReadyFrame(want) {
     const n = frameCount | 0;
     if (n < 1) return -1;
     const idx = ((Math.round(want) % n) + n) % n;
     if (frameReady(idx)) return idx;
-    for (let d = 1; d < n; d++) {
+    const limit = Math.min(2, n - 1);
+    for (let d = 1; d <= limit; d++) {
       const a = (idx + d) % n;
       const b = (idx - d + n) % n;
       if (frameReady(a)) return a;
@@ -740,8 +745,7 @@ export function createSunGlobe(canvas, options = {}) {
     // clamp (not wrap): phase 1.0 is the last frame, not a snap to 0.
     const idx = Math.min(n - 1, Math.max(0, Math.round(clampPhase01(p) * (n - 1))));
     if (paintFrameIndex(idx, force)) return true;
-    // Gap in the loop — keep the disk moving with the nearest ready plate
-    // while the exact target jumps the load queue.
+    // Gap in the loop — hold a nearby ready frame while the exact one loads.
     const near = nearestReadyFrame(idx);
     if (near >= 0) paintFrameIndex(near, force);
     ensureScrubAround(idx);
@@ -749,9 +753,9 @@ export function createSunGlobe(canvas, options = {}) {
   }
 
   function loadMovie() {
-    ensurePlate(1024);
-    buildMovieMesh(plateTex);
-    // Stay hidden (no poster) until the Orbit start plate paints — avoids
+    ensureFrameTex(1024);
+    buildMovieMesh(frameTex);
+    // Stay hidden (no poster) until the Orbit start frame paints — avoids
     // poster → Live → wrap-to-0 as three different opening faces.
 
     fetch(MOVIE.meta)
@@ -763,7 +767,7 @@ export function createSunGlobe(canvas, options = {}) {
         if (Number.isFinite(Number(meta.durationSec))) {
           MOVIE.durationSec = Number(meta.durationSec);
         }
-        // Single source of truth for Live/scrub ↔ plate mapping.
+        // Single source of truth for Live/scrub ↔ frame mapping.
         const t0 = Date.parse(meta.start);
         const t1 = Date.parse(meta.end);
         if (Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0) {
@@ -774,14 +778,14 @@ export function createSunGlobe(canvas, options = {}) {
           when = phaseToDate(moviePhase01);
           applyEphemeris();
         }
-        ensurePlate(size);
-        bindPlateMap();
+        ensureFrameTex(size);
+        bindFrameMap();
         frameImgs = new Array(frameCount).fill(null);
         framePromises = new Array(frameCount).fill(null);
-        // Boot always opens on plate 0 (start of the baked turn).
+        // Boot always opens on frame 0 (start of the baked turn).
         const bootIdx = 0;
         orbitFrame = bootIdx;
-        // Forward buffer only — full-ring prefetch starved Orbit on 649 plates.
+        // Forward buffer only — full-ring prefetch starved Orbit on 649 frames.
         ensureOrbitAhead();
         const reveal = () => {
           if (disposed) return;
@@ -870,7 +874,7 @@ export function createSunGlobe(canvas, options = {}) {
     return framePromises[idx];
   }
 
-  /** Kick missing plates ahead of the Orbit playhead (idempotent). */
+  /** Kick missing frames ahead of the Orbit playhead (idempotent). */
   function ensureOrbitAhead() {
     const n = frameCount;
     if (n < 1) return;
@@ -905,7 +909,7 @@ export function createSunGlobe(canvas, options = {}) {
       return lastPhaseInfo;
     }
     showFrameAtPhase(moviePhase01);
-    // If the exact plate isn't up yet, paint nearest (above) and retry on load.
+    // If the exact frame isn't up yet, paint nearest (above) and retry on load.
     const n = Math.max(frameCount, 1);
     const idx = Math.min(n - 1, Math.max(0, Math.round(moviePhase01 * (n - 1))));
     if (!frameReady(idx)) {
@@ -1076,8 +1080,8 @@ export function createSunGlobe(canvas, options = {}) {
 
   /**
    * Home size: keep the square on screen.
-   * Portrait: match plate width to screen width (L/R edges on the sides).
-   * Landscape: match plate height to screen height so a wide window
+   * Portrait: match frame width to screen width (L/R edges on the sides).
+   * Landscape: match frame height to screen height so a wide window
    * does not blow the Sun up to the long side.
    */
   function computeHomeDistance(w, h) {
@@ -1108,7 +1112,7 @@ export function createSunGlobe(canvas, options = {}) {
     camera.position.copy(target).add(_offset);
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
-    // Flat plate at the target — keep near plane clear of the disk.
+    // Flat frame at the target — keep near plane clear of the disk.
     const dist = spherical.radius;
     camera.near = Math.max(0.001, dist * 0.25);
     camera.far = Math.max(200, dist + 40);
@@ -1687,7 +1691,7 @@ export function createSunGlobe(canvas, options = {}) {
     orbitPhase01 = n > 1 ? orbitFrame / (n - 1) : 0;
   }
 
-  /** True when `count` plates starting at fromIdx are decoded. */
+  /** True when `count` frames starting at fromIdx are decoded. */
   function orbitAheadReady(fromIdx, count) {
     const n = frameCount;
     if (n < 1) return false;
@@ -1740,7 +1744,7 @@ export function createSunGlobe(canvas, options = {}) {
         orbitClock = true;
         orbitHold = 0;
       }
-      // When tracks the face from the first Orbit plate.
+      // When tracks the face from the first Orbit frame.
       adoptOrbitPhase();
       applyEphemeris();
     } else {
@@ -1756,7 +1760,7 @@ export function createSunGlobe(canvas, options = {}) {
     return orbiting;
   }
 
-  /** True when the plate is showing the parked (scrub/Live) phase frame. */
+  /** True when the frame is showing the parked (scrub/Live) phase frame. */
   function isParkedFramePainted() {
     if (frameCount < 1 || frameIndex < 0) return false;
     const n = Math.max(frameCount, 1);
@@ -1785,7 +1789,7 @@ export function createSunGlobe(canvas, options = {}) {
     lastAnimMs = t;
     let advanced = false;
     if (orbiting && dt > 0) {
-      // Stars: slow (~100s), continuous. Face: equal holds, one plate per beat.
+      // Stars: slow (~100s), continuous. Face: equal holds, one frame per beat.
       // When / metrics follow orbitPhase01.
       readSpherical();
       spherical.theta += ((2 * Math.PI) / ORBIT_YAW_SEC) * dt;
@@ -1802,7 +1806,7 @@ export function createSunGlobe(canvas, options = {}) {
         } else {
           const period = Math.max(orbitFaceSec, 1) / n;
           orbitHold += dt;
-          // One plate per beat, never skip (skips read as stutter).
+          // One frame per beat, never skip (skips read as stutter).
           if (orbitHold >= period) {
             const next = (orbitFrame + 1) % n;
             if (frameReady(next)) {
@@ -1864,7 +1868,7 @@ export function createSunGlobe(canvas, options = {}) {
   applyHomeFraming();
   animate();
 
-  /** Host CSS px vs projected AIA plate edges (for sizing checks). */
+  /** Host CSS px vs projected AIA frame edges (for sizing checks). */
   function getLayoutMetrics() {
     const host = canvas.parentElement;
     const hostRect = host?.getBoundingClientRect?.() || {
@@ -1874,9 +1878,9 @@ export function createSunGlobe(canvas, options = {}) {
       top: 0,
     };
     const canvasRect = canvas.getBoundingClientRect();
-    let plateLeft = null;
-    let plateRight = null;
-    let plateCssW = null;
+    let frameLeft = null;
+    let frameRight = null;
+    let frameCssW = null;
     if (mesh && camera) {
       mesh.updateMatrixWorld(true);
       camera.updateMatrixWorld(true);
@@ -1889,21 +1893,21 @@ export function createSunGlobe(canvas, options = {}) {
       const right = new THREE.Vector3(half, 0, 0).applyMatrix4(mesh.matrixWorld);
       left.project(camera);
       right.project(camera);
-      plateLeft = ndcToHostX(left.x);
-      plateRight = ndcToHostX(right.x);
-      plateCssW = plateRight - plateLeft;
+      frameLeft = ndcToHostX(left.x);
+      frameRight = ndcToHostX(right.x);
+      frameCssW = frameRight - frameLeft;
     }
     const hostW = hostRect.width;
     const out = {
       hostW,
       hostH: hostRect.height,
       innerW: window.innerWidth || 0,
-      plateCssW,
-      plateLeft,
-      plateRight,
-      gapL: plateLeft == null ? null : plateLeft,
-      gapR: plateRight == null ? null : hostW - plateRight,
-      ratio: plateCssW == null || !hostW ? null : plateCssW / hostW,
+      frameCssW,
+      frameLeft,
+      frameRight,
+      gapL: frameLeft == null ? null : frameLeft,
+      gapR: frameRight == null ? null : hostW - frameRight,
+      ratio: frameCssW == null || !hostW ? null : frameCssW / hostW,
       homeDist,
       camDist: camDist(),
       homeFill: HOME_FILL,
@@ -1974,12 +1978,12 @@ export function createSunGlobe(canvas, options = {}) {
         atmosphereMat = null;
       }
       frameImgs = [];
-      if (plateTex) {
-        plateTex.dispose();
-        plateTex = null;
+      if (frameTex) {
+        frameTex.dispose();
+        frameTex = null;
       }
-      plateCanvas = null;
-      plateCtx = null;
+      frameCanvas = null;
+      frameCtx = null;
       if (mesh) {
         mesh.geometry.dispose();
         material?.uniforms?.uMap?.value?.dispose?.();

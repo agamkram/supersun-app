@@ -46,12 +46,12 @@ STEP = timedelta(hours=1)
 DURATION_SEC = 12.0
 SIZE = 2048  # above GB's 1024; phone-friendly
 # Match AIA's native FOV (~41′ / 2460″). Longer streamers are not in the
-# instrument; framing the plate to the screen hides that hard FOV edge.
+# instrument; framing the frame to the screen hides that hard FOV edge.
 IMAGE_SCALE = 1.2
 SCRUB_SIZE = 1024
-# Nearby minutes first. The level plate and the one with the full right-hand
+# Nearby minutes first. The level frame and the one with the full right-hand
 # loops were a couple of minutes off the ten-minute marks. Five-minute steps
-# further out reach 19:55, the centered plate, after 19:50 is turned down.
+# further out reach 19:55, the centered frame, after 19:50 is turned down.
 _near = [0]
 for _step in range(1, 21):
     _near.extend((-2 * _step, 2 * _step))
@@ -111,7 +111,7 @@ def frame_times() -> list[datetime]:
 
 
 def frame_problem(path: Path) -> str | None:
-    """None when the plate is usable. A short reason otherwise."""
+    """None when the frame is usable. A short reason otherwise."""
     try:
         im = Image.open(path).convert("L")
     except Exception:
@@ -159,8 +159,8 @@ def frame_problem(path: Path) -> str | None:
         bright_cy = float((yy * wgt).sum() / wsum)
         if abs(bright_cy - cy) > 0.04 * h:
             return "shift"
-    # Smeared JPEG2000: only the coarse layer decoded. A real plate scores
-    # about 1000 here. The softest good cached plate is about 660. The
+    # Smeared JPEG2000: only the coarse layer decoded. A real frame scores
+    # about 1000 here. The softest good cached frame is about 660. The
     # smeared 21 Oct file scored about 90.
     crop = arr[int(0.32 * h) : int(0.68 * h), int(0.32 * w) : int(0.68 * w)]
     step = max(1, min(crop.shape) // 96)
@@ -177,7 +177,7 @@ def frame_problem(path: Path) -> str | None:
     if float(lap.var()) < 400.0:
         return "smear"
     # Disk sitting high or low. Hours around noon are centered. The 16:10
-    # plate is about 0.9% low, so the sun drops. Good plates stay under 0.7%.
+    # frame is about 0.9% low, so the sun drops. Good frames stay under 0.7%.
     mid = arr[:, w // 2]
     if np.any(mid[: h // 2] > 40.0) and np.any(mid[h // 2 :] > 40.0):
         top = int(np.where(mid[: h // 2] > 40.0)[0][0])
@@ -196,13 +196,13 @@ def frame_problem(path: Path) -> str | None:
     )
     if max(margins) > 0.12:
         return "cut"
-    # Bright limb loops hitting the AIA field edge are normal — the plate is
+    # Bright limb loops hitting the AIA field edge are normal — the frame is
     # framed to that FOV on purpose. Do not reject a sharp fade-to-black there.
     return None
 
 
 def is_good_frame(path: Path) -> bool:
-    """Reject dark, blank, smeared, cropped, or off-center plates."""
+    """Reject dark, blank, smeared, cropped, or off-center frames."""
     return frame_problem(path) is None
 
 
@@ -243,7 +243,7 @@ def slid_sideways(path: Path, anchor: tuple[int, int, int] | None) -> bool:
     """True when the whole disk jumps sideways from the previous hour.
 
     Slow pointing drift does not move both limbs together by this much in one
-    hour. The 21 Oct 19:50 plate does: about 22px on a 2048 image.
+    hour. The 21 Oct 19:50 frame does: about 22px on a 2048 image.
     """
     got = limb_edges(path)
     if got is None:
@@ -412,7 +412,7 @@ def fetch_slot(
     seen = seen if seen is not None else set()
     status, obs, iid = lookup_image(slot)
     label = slot.strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Keep a stamped plate even when today's catalog says the hour is empty.
+    # Keep a stamped frame even when today's catalog says the hour is empty.
     # CI has no Mark-machine cache; a prior good download should still count.
     cached_id = labeled_cache_ok(dest, anchor)
     if status == "far":
@@ -522,7 +522,7 @@ def fetch_slot(
                 flush=True,
             )
             return closest_when
-        # Last resort: a stamped plate we already trust for this hour.
+        # Last resort: a stamped frame we already trust for this hour.
         if cached_id and cached_id not in seen and dest.exists():
             seen.add(cached_id)
             print(f"  download miss — keep cache {dest.name}", flush=True)
@@ -580,7 +580,7 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
         )
         T1 = last_unique
 
-    # Dense 1h index through the last unique plate. A hole in the archive
+    # Dense 1h index through the last unique frame. A hole in the archive
     # holds the nearest unique image (short freeze). Dropping the slot is a
     # multi-hour pop — that was the jump around 2–3 Dec 2026.
     first_path = unique[min(unique)][0]
@@ -630,7 +630,7 @@ def encode(paths: list[Path], fetch_log: list[dict] | None = None, *, no_mp4: bo
     # Real JPEG poster (cache files may be PNG bytes).
     Image.open(mid).convert("RGB").save(OUT_POSTER, quality=90, optimize=True)
 
-    # Scrub plates for the live app (snappy drawImage path).
+    # Scrub frames for the live app (snappy drawImage path).
     OUT_FRAMES.mkdir(parents=True, exist_ok=True)
     for old in list(OUT_FRAMES.glob("*.jpg")) + list(OUT_FRAMES.glob("*.webp")):
         old.unlink()
