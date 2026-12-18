@@ -68,9 +68,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .sun-cache
-          key: sun-frames-${{ github.run_id }}
+          # v2: the v1 cache held Dec 2–3 2026 files that were copies of an
+          # earlier hour under later names.
+          key: sun-frames-v2-${{ github.run_id }}
           restore-keys: |
-            sun-frames-
+            sun-frames-v2-
 
       - name: Install dependencies
         run: pip install pillow numpy

@@ -552,9 +552,21 @@ def fetch_all(limit: int | None) -> tuple[list[Path], list[dict]]:
             continue
         digest = hashlib.md5(dest.read_bytes()).hexdigest()
         if digest == last_hash:
-            print("  identical file to previous unique hour — skip", flush=True)
-            log.append({"slot": slot.isoformat(), "status": "skip"})
-            continue
+            # A copy of the previous hour is the latest image Helioviewer had
+            # when this hour was first fetched. Its id stamp is still this
+            # hour's, so without a re-fetch the cache keeps it forever.
+            print("  identical file to previous hour — re-fetch", flush=True)
+            side = dest.with_suffix(".id")
+            if side.exists():
+                seen.discard(side.read_text().strip())
+                side.unlink()
+            dest.unlink()
+            used = fetch_slot(slot, dest, anchor, seen)
+            if used is None or hashlib.md5(dest.read_bytes()).hexdigest() == last_hash:
+                print("  still identical to previous hour — skip", flush=True)
+                log.append({"slot": slot.isoformat(), "status": "skip"})
+                continue
+            digest = hashlib.md5(dest.read_bytes()).hexdigest()
         last_hash = digest
         edges = limb_edges(dest)
         if edges is not None:
