@@ -120,9 +120,9 @@ function createStarfield() {
 
 /** Full-disk AIA 171 loop — JPEG frames (snappy scrub) on the starfield. */
 const MOVIE = {
-  meta: "frames.json?v=256",
-  poster: "carrington-171-poster.jpg?v=256",
-  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=256`,
+  meta: "frames.json?v=258",
+  poster: "carrington-171-poster.jpg?v=258",
+  frameUrl: (i) => `frames/${String(i).padStart(4, "0")}.webp?v=258`,
   /** World size of the square AIA frame; home fits this to the screen. */
   plane: 2.35,
   /** Frame brightness (toneMapped is off, so gain lives here). */
