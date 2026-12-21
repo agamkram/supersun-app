@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -251,6 +252,32 @@ def slid_sideways(path: Path, anchor: tuple[int, int, int] | None) -> bool:
     return rigid_slide(path, anchor) > 0.006 * got[2]
 
 
+def fetch_url(req: urllib.request.Request, limit: float) -> bytes:
+    """Body of `req`, or TimeoutError once `limit` seconds have passed.
+
+    urlopen's timeout only covers silence between packets, so a reply that
+    trickles in (or a DNS lookup that never answers) can hang the whole bake
+    until GitHub cancels it at six hours.
+    """
+    out: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            with urllib.request.urlopen(req, timeout=limit) as res:
+                out["body"] = res.read()
+        except Exception as exc:
+            out["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(limit)
+    if worker.is_alive():
+        raise TimeoutError(f"no full reply in {limit:.0f}s")
+    if "error" in out:
+        raise out["error"]  # type: ignore[misc]
+    return out["body"]  # type: ignore[return-value]
+
+
 def lookup_image(when: datetime) -> tuple[str, datetime | None, str]:
     """Nearest AIA 171 to `when`.
 
@@ -266,8 +293,7 @@ def lookup_image(when: datetime) -> tuple[str, datetime | None, str]:
     last_exc: Exception | None = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=60) as res:
-                data = json.loads(res.read().decode())
+            data = json.loads(fetch_url(req, 60).decode())
             raw = str(data.get("date") or "").strip()
             iid = str(data.get("id") or "").strip()
             if not raw or not iid:
@@ -361,8 +387,7 @@ def download_at(when: datetime, dest: Path) -> bool:
     part = dest.with_name(f"{dest.stem}.{os.getpid()}.{when.strftime('%H%M%S')}.part")
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=180) as res:
-                part.write_bytes(res.read())
+            part.write_bytes(fetch_url(req, 180))
             break
         except Exception as exc:
             part.unlink(missing_ok=True)
