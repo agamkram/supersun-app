@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
 
       - name: Restore SDO / movie frame cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .sun-cache
           # v2: the v1 cache held Dec 2–3 2026 files that were copies of an
@@ -96,6 +96,8 @@ jobs:
       - name: Bake sliding Carrington frames
         id: frames
         continue-on-error: true
+        # Stop early enough that the cache save and mail below still run.
+        timeout-minutes: 180
         run: |
           set -euo pipefail
           if python3 scripts/build-171-movie.py --no-mp4 2>&1 | tee /tmp/sun-frames.log; then
@@ -104,6 +106,15 @@ jobs:
             echo "Frames bake exited non-zero. Retrying once..."
             python3 scripts/build-171-movie.py --no-mp4 2>&1 | tee /tmp/sun-frames.log
           fi
+
+      # Saved even when the bake fails, so a slow day's downloads are not
+      # thrown away and the next run starts where this one stopped.
+      - name: Save movie frame cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .sun-cache
+          key: sun-frames-v2-${{ github.run_id }}
 
       - name: Bake AIA 171 surface
         id: surface
@@ -170,6 +181,11 @@ jobs:
             [ -n "${wrote}" ] && echo "${wrote}"
             echo
             echo "Run: ${GITHUB_RUN_URL}"
+            if [ "$frames_ok" != "success" ] && [ -f /tmp/sun-frames.log ]; then
+              echo
+              echo "Last lines of the frames bake log:"
+              tail -n 40 /tmp/sun-frames.log
+            fi
           } | tee /tmp/bake-report.txt
           {
             echo '```'
