@@ -356,9 +356,15 @@ def reuse_cache(
 
 
 def trim_to_available_end() -> None:
-    """Pull the window end back to the last hour with its own image."""
-    global T1
-    while T1 > T0:
+    """Pull the window back so it ends at the last hour with its own image.
+
+    The start moves with the end: a shorter window is no longer one full
+    rotation, so the loop would jump where it wraps (613 frames, Dec 2026).
+    """
+    global T0, T1
+    span = T1 - T0
+    first = T0
+    while T1 > first:
         status, obs, _iid = lookup_image(T1)
         label = T1.strftime("%Y-%m-%dT%H:%M:%SZ")
         if status == "error":
@@ -367,6 +373,7 @@ def trim_to_available_end() -> None:
         if status == "ok":
             when = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else label
             print(f"window end {label} (image {when})", flush=True)
+            T0 = T1 - span
             return
         nearest = obs.strftime("%Y-%m-%dT%H:%M:%SZ") if obs else "none"
         print(f"drop {label} — nearest AIA 171 is {nearest}", flush=True)
